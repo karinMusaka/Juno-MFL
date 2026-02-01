@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<GenericCodebox>
+<codebox>
+// =====================================================
+// Juno-MFL Global LFO — gen~ codebox
+// Triangle wave, 0.3-20Hz, with delay fade-in
+// =====================================================
+
+// --- Parameters ---
+Param rate(1.0);            // LFO frequency in Hz (0.3 - 20)
+Param delay_time(0.0);      // Delay before LFO starts (0 - 2 seconds)
+
+// --- State ---
+History h_phase(0);          // LFO phase accumulator
+History h_delay_env(0);      // Delay fade-in envelope
+History h_triggered(0);      // Whether any note is active
+
+// --- Input ---
+// in1 = gate signal (max of all voices, >0 = at least one note)
+gate = in1;
+
+sr = samplerate;
+dt = 1.0 / sr;
+
+// Clamp rate
+lfo_rate = clamp(rate, 0.3, 20.0);
+
+// Delay envelope (exponential fade-in when triggered)
+triggered = h_triggered;
+delay_env = h_delay_env;
+
+if (gate > 0.5 && triggered < 0.5) {
+    // Note on: reset delay envelope
+    triggered = 1.0;
+    delay_env = 0.0;
+}
+if (gate <= 0.5) {
+    triggered = 0.0;
+}
+
+// Fade-in: exponential approach to 1.0
+if (triggered > 0.5 && delay_time > 0.001) {
+    delay_coeff = exp(-1.0 / (max(delay_time, 0.001) * sr));
+    delay_env = 1.0 + delay_coeff * (delay_env - 1.0);
+} else if (triggered > 0.5) {
+    delay_env = 1.0;
+}
+
+h_triggered = triggered;
+h_delay_env = delay_env;
+
+// Triangle wave LFO
+phase = h_phase;
+phase += lfo_rate * dt;
+if (phase >= 1.0) {
+    phase -= 1.0;
+}
+h_phase = phase;
+
+// Triangle: ramp up 0-0.5, ramp down 0.5-1.0, output -1 to 1
+tri = phase < 0.5 ? (4.0 * phase - 1.0) : (3.0 - 4.0 * phase);
+
+// Apply delay envelope
+lfo_out = tri * delay_env;
+
+// --- Output ---
+out1 = lfo_out;
+</codebox>
+</GenericCodebox>

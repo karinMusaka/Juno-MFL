@@ -1,0 +1,381 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<GenericCodebox>
+<codebox>
+// =====================================================
+// Juno-MFL Voice DSP — gen~ codebox
+// Roland Juno-60 Clone (Hera DSP algorithm reference)
+// =====================================================
+
+// --- Inputs ---
+// in1 = gate (0/1)
+// in2 = frequency (Hz)
+// in3 = velocity (0-1)
+
+// --- Parameters ---
+// DCO
+Param saw_level(0.2);          // Saw mix level
+Param pulse_level(0.2);        // Pulse mix level
+Param sub_level(0.195);        // Sub osc level
+Param noise_level(0.0);        // Noise level
+Param pwm_amount(0.5);         // PWM width (0-1)
+Param pwm_lfo_amount(0.0);     // LFO modulation to PWM
+
+// HPF
+Param hpf_mode(0);             // 0=off, 1=225Hz, 2=339Hz, 3=720Hz
+
+// VCF
+Param vcf_cutoff(1.0);         // 0-1, mapped to Hz internally
+Param vcf_resonance(0.0);      // 0-1
+Param vcf_env_amount(0.0);     // -1 to 1
+Param vcf_env_polarity(1);     // 1=positive, -1=negative
+Param vcf_lfo_amount(0.0);     // 0-1
+Param vcf_key_follow(0.0);     // 0-1
+
+// VCA
+Param vca_mode(0);             // 0=env, 1=gate
+Param vca_level(0.8);          // 0-1
+
+// ADSR
+Param attack(0.01);            // seconds (0.001 - 3.0)
+Param decay(0.3);              // seconds (0.002 - 12.0)
+Param sustain(0.7);            // 0-1
+Param release_time(0.3);       // seconds (0.002 - 12.0)
+
+// LFO (received from global LFO via in4)
+Param lfo_pitch_amount(0.0);   // LFO to DCO pitch
+
+// --- State (History) ---
+History h_phase(0);             // DCO saw phase
+History h_sub_phase(0);         // Sub oscillator phase
+History h_env_stage(0);         // 0=idle, 1=attack, 2=decay, 3=sustain, 4=release
+History h_env_value(0);         // Current envelope value
+History h_prev_gate(0);        // Previous gate for edge detection
+
+// HPF state
+History h_hpf_z1(0);           // HPF 1-pole state
+
+// VCF state (4-pole TPT ladder)
+History h_vcf_s1(0);
+History h_vcf_s2(0);
+History h_vcf_s3(0);
+History h_vcf_s4(0);
+
+// Pulse/Sub pole decay state (10ms time constant, Hera analog behavior)
+History h_pulse_pole(0);
+History h_sub_pole(0);
+
+// Pink noise filter state (Paul Kellet approximation)
+History h_pink_b0(0);
+History h_pink_b1(0);
+History h_pink_b2(0);
+
+// --- Read inputs ---
+gate = in1;
+freq = in2;
+vel = in3;
+lfo_in = in4;  // Global LFO signal (-1 to 1)
+
+sr = samplerate;
+dt = 1.0 / sr;
+
+// =====================================================
+// ADSR Envelope
+// =====================================================
+
+env_stage = h_env_stage;
+env_value = h_env_value;
+prev_gate = h_prev_gate;
+
+// Gate edge detection
+gate_on = (gate > 0.5) && (prev_gate <= 0.5);
+gate_off = (gate <= 0.5) && (prev_gate > 0.5);
+h_prev_gate = gate;
+
+// State transitions
+if (gate_on) {
+    env_stage = 1;  // Attack
+}
+if (gate_off && env_stage != 0) {
+    env_stage = 4;  // Release
+}
+
+// Envelope computation (exponential curves)
+if (env_stage == 1) {
+    // Attack: exponential rise
+    attack_coeff = exp(-1.0 / (max(attack, 0.001) * sr));
+    env_value = 1.0 + attack_coeff * (env_value - 1.0);
+    // Transition to decay when near target
+    if (env_value > 0.999) {
+        env_value = 1.0;
+        env_stage = 2;
+    }
+} else if (env_stage == 2) {
+    // Decay: exponential fall to sustain
+    decay_coeff = exp(-1.0 / (max(decay, 0.002) * sr));
+    env_value = sustain + decay_coeff * (env_value - sustain);
+    if (abs(env_value - sustain) < 0.0001) {
+        env_value = sustain;
+        env_stage = 3;
+    }
+} else if (env_stage == 3) {
+    // Sustain: hold
+    env_value = sustain;
+} else if (env_stage == 4) {
+    // Release: exponential fall to zero
+    release_coeff = exp(-1.0 / (max(release_time, 0.002) * sr));
+    env_value = release_coeff * env_value;
+    if (env_value < 0.0001) {
+        env_value = 0.0;
+        env_stage = 0;
+    }
+} else {
+    // Idle
+    env_value = 0.0;
+}
+
+h_env_stage = env_stage;
+h_env_value = env_value;
+
+// =====================================================
+// DCO - Digitally Controlled Oscillator
+// =====================================================
+
+// LFO pitch modulation (semitones)
+pitch_mod = lfo_in * lfo_pitch_amount * 12.0;  // Up to 1 octave
+mod_freq = freq * pow(2.0, pitch_mod / 12.0);
+
+// Phase increment
+phase_inc = mod_freq / sr;
+
+// PWM modulation
+pw = clamp(pwm_amount + lfo_in * pwm_lfo_amount * 0.4, 0.05, 0.95);
+
+// --- PolyBLEP function (inline) ---
+// t = phase position (0-1), dt = phase increment
+// PolyBLEP: polynomial bandlimited step
+
+phase = h_phase;
+phase += phase_inc;
+
+// Wrap phase
+if (phase >= 1.0) {
+    phase -= 1.0;
+}
+
+// --- Saw wave with PolyBLEP ---
+saw_naive = 2.0 * phase - 1.0;
+
+// PolyBLEP correction at discontinuity (phase near 0/1)
+saw_blep = 0.0;
+t_saw = phase / phase_inc;
+if (phase < phase_inc) {
+    // Just after discontinuity
+    saw_blep = t_saw + t_saw - t_saw * t_saw - 1.0;
+} else if (phase > 1.0 - phase_inc) {
+    // Just before discontinuity
+    t_saw = (phase - 1.0) / phase_inc;
+    saw_blep = t_saw * t_saw + t_saw + t_saw + 1.0;
+}
+saw_out = saw_naive - saw_blep;
+
+// --- Pulse wave with PolyBLEP ---
+pulse_naive = phase < pw ? 1.0 : -1.0;
+
+// PolyBLEP at rising edge (phase = 0)
+pulse_blep1 = 0.0;
+if (phase < phase_inc) {
+    t_p1 = phase / phase_inc;
+    pulse_blep1 = t_p1 + t_p1 - t_p1 * t_p1 - 1.0;
+} else if (phase > 1.0 - phase_inc) {
+    t_p1 = (phase - 1.0) / phase_inc;
+    pulse_blep1 = t_p1 * t_p1 + t_p1 + t_p1 + 1.0;
+}
+
+// PolyBLEP at falling edge (phase = pw)
+pulse_blep2 = 0.0;
+t_pw = phase - pw;
+if (t_pw >= 0.0 && t_pw < phase_inc) {
+    t_p2 = t_pw / phase_inc;
+    pulse_blep2 = t_p2 + t_p2 - t_p2 * t_p2 - 1.0;
+} else if (t_pw < 0.0 && t_pw > -phase_inc) {
+    t_p2 = t_pw / phase_inc;
+    pulse_blep2 = t_p2 * t_p2 + t_p2 + t_p2 + 1.0;
+}
+pulse_raw = pulse_naive + pulse_blep1 - pulse_blep2;
+
+// Pole decay (10ms time constant) — analog capacitor behavior (Hera)
+pole_coeff = exp(-1.0 / (0.01 * sr));
+h_pulse_pole = pulse_raw + pole_coeff * (h_pulse_pole - pulse_raw);
+pulse_out = h_pulse_pole;
+
+// --- Sub oscillator (-1 octave square wave) ---
+sub_phase = h_sub_phase;
+sub_phase += phase_inc * 0.5;
+if (sub_phase >= 1.0) {
+    sub_phase -= 1.0;
+}
+sub_out = sub_phase < 0.5 ? 1.0 : -1.0;
+
+// PolyBLEP on sub
+sub_blep = 0.0;
+sub_inc = phase_inc * 0.5;
+if (sub_phase < sub_inc) {
+    t_sub = sub_phase / sub_inc;
+    sub_blep = t_sub + t_sub - t_sub * t_sub - 1.0;
+} else if (sub_phase > 1.0 - sub_inc) {
+    t_sub = (sub_phase - 1.0) / sub_inc;
+    sub_blep = t_sub * t_sub + t_sub + t_sub + 1.0;
+}
+// Second edge at 0.5
+t_sub2_pos = sub_phase - 0.5;
+sub_blep2 = 0.0;
+if (t_sub2_pos >= 0.0 && t_sub2_pos < sub_inc) {
+    t_s2 = t_sub2_pos / sub_inc;
+    sub_blep2 = t_s2 + t_s2 - t_s2 * t_s2 - 1.0;
+} else if (t_sub2_pos < 0.0 && t_sub2_pos > -sub_inc) {
+    t_s2 = t_sub2_pos / sub_inc;
+    sub_blep2 = t_s2 * t_s2 + t_s2 + t_s2 + 1.0;
+}
+sub_raw = sub_out + sub_blep - sub_blep2;
+
+// Pole decay on sub (same 10ms time constant as pulse)
+h_sub_pole = sub_raw + pole_coeff * (h_sub_pole - sub_raw);
+sub_out = h_sub_pole;
+
+h_sub_phase = sub_phase;
+h_phase = phase;
+
+// --- Noise (Pink, Paul Kellet 3dB/octave filter) ---
+white = noise();
+h_pink_b0 = 0.99886 * h_pink_b0 + white * 0.0555179;
+h_pink_b1 = 0.99332 * h_pink_b1 + white * 0.0750759;
+h_pink_b2 = 0.96900 * h_pink_b2 + white * 0.1538520;
+noise_out = (h_pink_b0 + h_pink_b1 + h_pink_b2 + white * 0.5362) * 0.2;
+
+// --- DCO Mix ---
+dco_out = saw_out * saw_level
+        + pulse_out * pulse_level
+        + sub_out * sub_level
+        + noise_out * noise_level;
+
+// Auto gain compensation (Hera formula)
+lsum = saw_level + pulse_level + sub_level + noise_level;
+gain_comp = 0.26 / (0.26 + (max(lsum, 0.26) - 0.26) * 0.3);
+dco_out = dco_out * gain_comp;
+
+// =====================================================
+// HPF - High Pass Filter (1-pole)
+// =====================================================
+
+// Fixed cutoff frequencies for modes
+hpf_freq = 0.0;
+if (hpf_mode >= 0.5 && hpf_mode < 1.5) {
+    hpf_freq = 225.0;
+} else if (hpf_mode >= 1.5 && hpf_mode < 2.5) {
+    hpf_freq = 339.0;
+} else if (hpf_mode >= 2.5) {
+    hpf_freq = 720.0;
+}
+
+hpf_out = dco_out;
+if (hpf_freq > 0.0) {
+    // 1-pole LPF coefficient
+    hpf_g = tan(PI * hpf_freq / sr);
+    hpf_G = hpf_g / (1.0 + hpf_g);
+
+    // TPT 1-pole LPF
+    hpf_v = (dco_out - h_hpf_z1) * hpf_G;
+    hpf_lp = hpf_v + h_hpf_z1;
+    h_hpf_z1 = hpf_lp + hpf_v;
+
+    // HPF = input - LPF, with gain compensation (Hera)
+    hpf_gain = min(hpf_mode * 1.33, 1.0);  // ~1.0/1.33/1.0 per mode
+    hpf_out = (dco_out - hpf_lp) / max(1.0 - hpf_gain * 0.3, 0.5);
+} else {
+    h_hpf_z1 = 0.0;
+}
+
+// =====================================================
+// VCF - Voltage Controlled Filter (4-pole TPT Ladder)
+// IR3109 emulation with tanh nonlinearity
+// =====================================================
+
+// Cutoff frequency calculation
+// vcf_cutoff: 0-1 mapped exponentially to 20Hz - 20kHz
+base_cutoff = 20.0 * pow(1000.0, vcf_cutoff);
+
+// Envelope modulation
+env_mod = env_value * vcf_env_amount * vcf_env_polarity * 8000.0;
+
+// LFO modulation
+lfo_mod = lfo_in * vcf_lfo_amount * 4000.0;
+
+// Key follow (relative to middle C = 261.6Hz)
+key_mod = (mod_freq - 261.6) * vcf_key_follow;
+
+// Final cutoff with clamp
+fc = clamp(base_cutoff + env_mod + lfo_mod + key_mod, 20.0, min(20000.0, sr * 0.45));
+
+// TPT coefficient (linear approximation matching Hera JpcVCF)
+g = PI * fc / sr;
+G = g / (1.0 + g);
+
+// Resonance (k = 0 to 3.9, Hera value — prevents runaway self-oscillation)
+k = vcf_resonance * 3.9;
+
+// Retrieve state
+s1 = h_vcf_s1;
+s2 = h_vcf_s2;
+s3 = h_vcf_s3;
+s4 = h_vcf_s4;
+
+// 4-pole TPT ladder with tanh nonlinearity
+// Feedback path estimate (using previous state for zero-delay approximation)
+feedback_est = s4;
+
+// Input with resonance feedback
+// tanh approximation: x * (27 + x*x) / (27 + 9*x*x)
+u_raw = hpf_out - k * feedback_est;
+u_x = u_raw * 0.5;
+u = u_x * (27.0 + u_x * u_x) / (27.0 + 9.0 * u_x * u_x);  // tanh approx
+
+// Stage 1 (linear cascade — tanh only on feedback, matching Hera JpcVCF)
+v1 = (u - s1) * G;
+lp1 = v1 + s1;
+s1 = lp1 + v1;
+
+// Stage 2
+v2 = (lp1 - s2) * G;
+lp2 = v2 + s2;
+s2 = lp2 + v2;
+
+// Stage 3
+v3 = (lp2 - s3) * G;
+lp3 = v3 + s3;
+s3 = lp3 + v3;
+
+// Stage 4
+v4 = (lp3 - s4) * G;
+lp4 = v4 + s4;
+s4 = lp4 + v4;
+
+// Store state
+h_vcf_s1 = s1;
+h_vcf_s2 = s2;
+h_vcf_s3 = s3;
+h_vcf_s4 = s4;
+
+vcf_out = lp4;
+
+// =====================================================
+// VCA - Voltage Controlled Amplifier
+// =====================================================
+
+// VCA mode: envelope or gate
+vca_env = vca_mode < 0.5 ? env_value : (gate > 0.5 ? 1.0 : 0.0);
+vca_out = vcf_out * vca_env * vca_level * vel;
+
+// --- Output ---
+out1 = vca_out;
+</codebox>
+</GenericCodebox>

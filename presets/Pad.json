@@ -1,0 +1,30 @@
+{
+    "name": "Pad",
+    "description": "Warm evolving pad with PWM and chorus",
+    "parameters": {
+        "lfo_rate": 0.8,
+        "lfo_delay": 0.5,
+        "saw_on": 0,
+        "pulse_on": 1,
+        "sub_on": 0,
+        "noise_level": 0.0,
+        "pwm_amount": 0.5,
+        "pwm_lfo": 0.6,
+        "lfo_pitch": 0.0,
+        "hpf_mode": 1,
+        "vcf_cutoff": 0.5,
+        "vcf_reso": 0.1,
+        "vcf_env": 0.2,
+        "vcf_polarity": 1,
+        "vcf_lfo": 0.08,
+        "vcf_keyfollow": 0.3,
+        "vca_mode": 0,
+        "vca_level": 0.75,
+        "env_attack": 0.4,
+        "env_decay": 1.0,
+        "env_sustain": 0.8,
+        "env_release": 1.2,
+        "chorus_1": 1,
+        "chorus_2": 1
+    }
+}

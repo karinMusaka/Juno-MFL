@@ -1,0 +1,30 @@
+{
+    "name": "Init",
+    "description": "Default initialization patch",
+    "parameters": {
+        "lfo_rate": 1.0,
+        "lfo_delay": 0.0,
+        "saw_on": 1,
+        "pulse_on": 0,
+        "sub_on": 0,
+        "noise_level": 0.0,
+        "pwm_amount": 0.5,
+        "pwm_lfo": 0.0,
+        "lfo_pitch": 0.0,
+        "hpf_mode": 0,
+        "vcf_cutoff": 0.7,
+        "vcf_reso": 0.0,
+        "vcf_env": 0.0,
+        "vcf_polarity": 1,
+        "vcf_lfo": 0.0,
+        "vcf_keyfollow": 0.0,
+        "vca_mode": 0,
+        "vca_level": 0.8,
+        "env_attack": 0.01,
+        "env_decay": 0.3,
+        "env_sustain": 0.7,
+        "env_release": 0.3,
+        "chorus_1": 0,
+        "chorus_2": 0
+    }
+}

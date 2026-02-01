@@ -1,0 +1,30 @@
+{
+    "name": "Bass",
+    "description": "Punchy analog bass with sub oscillator",
+    "parameters": {
+        "lfo_rate": 1.0,
+        "lfo_delay": 0.0,
+        "saw_on": 1,
+        "pulse_on": 0,
+        "sub_on": 1,
+        "noise_level": 0.0,
+        "pwm_amount": 0.5,
+        "pwm_lfo": 0.0,
+        "lfo_pitch": 0.0,
+        "hpf_mode": 0,
+        "vcf_cutoff": 0.35,
+        "vcf_reso": 0.2,
+        "vcf_env": 0.4,
+        "vcf_polarity": 1,
+        "vcf_lfo": 0.0,
+        "vcf_keyfollow": 0.0,
+        "vca_mode": 0,
+        "vca_level": 0.9,
+        "env_attack": 0.001,
+        "env_decay": 0.4,
+        "env_sustain": 0.0,
+        "env_release": 0.15,
+        "chorus_1": 0,
+        "chorus_2": 0
+    }
+}

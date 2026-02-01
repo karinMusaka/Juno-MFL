@@ -1,0 +1,30 @@
+{
+    "name": "Lead",
+    "description": "Resonant lead with filter sweep",
+    "parameters": {
+        "lfo_rate": 5.0,
+        "lfo_delay": 0.2,
+        "saw_on": 1,
+        "pulse_on": 1,
+        "sub_on": 0,
+        "noise_level": 0.0,
+        "pwm_amount": 0.3,
+        "pwm_lfo": 0.0,
+        "lfo_pitch": 0.15,
+        "hpf_mode": 0,
+        "vcf_cutoff": 0.45,
+        "vcf_reso": 0.5,
+        "vcf_env": 0.6,
+        "vcf_polarity": 1,
+        "vcf_lfo": 0.0,
+        "vcf_keyfollow": 0.7,
+        "vca_mode": 0,
+        "vca_level": 0.85,
+        "env_attack": 0.005,
+        "env_decay": 0.5,
+        "env_sustain": 0.5,
+        "env_release": 0.25,
+        "chorus_1": 0,
+        "chorus_2": 1
+    }
+}

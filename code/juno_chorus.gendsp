@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<GenericCodebox>
+<codebox>
+// =====================================================
+// Juno-MFL BBD Chorus — gen~ codebox
+// 3-mode stereo chorus (Hera parameter reference)
+// =====================================================
+// Mode I:   0.513 Hz tri LFO, delay 1.54-5.15ms(L) / 1.51-5.40ms(R), R inverted
+// Mode II:  0.863 Hz tri LFO, same delay ranges, R inverted
+// Mode I+II: 9.75 Hz sine LFO, delay 3.22-3.56ms(L) / 3.28-3.65ms(R), mono
+
+// --- Parameters ---
+Param chorus_1(0);          // Mode I toggle (0/1)
+Param chorus_2(0);          // Mode II toggle (0/1)
+
+// --- State ---
+History h_lfo_phase(0);     // Chorus LFO phase
+
+// --- Delay lines ---
+// Max delay = 6ms at 96kHz = 576 samples; use 1024 for safety
+Delay del_L(1024);
+Delay del_R(1024);
+
+// --- Input ---
+// in1 = mono input signal
+input = in1;
+
+sr = samplerate;
+dt = 1.0 / sr;
+
+// Determine active mode
+mode1 = chorus_1 > 0.5;
+mode2 = chorus_2 > 0.5;
+both = mode1 && mode2;
+active = mode1 || mode2;
+
+// --- BBD Anti-aliasing: 10kHz 4-pole LPF on input (Hera uses 4-pole) ---
+aa_g = tan(PI * 10000.0 / sr);
+aa_G = aa_g / (1.0 + aa_g);
+
+// Stage 1
+History h_aa_z1(0);
+aa_v1 = (input - h_aa_z1) * aa_G;
+aa_lp1 = aa_v1 + h_aa_z1;
+h_aa_z1 = aa_lp1 + aa_v1;
+
+// Stage 2
+History h_aa_z2(0);
+aa_v2 = (aa_lp1 - h_aa_z2) * aa_G;
+aa_lp2 = aa_v2 + h_aa_z2;
+h_aa_z2 = aa_lp2 + aa_v2;
+
+// Stage 3
+History h_aa_z3(0);
+aa_v3 = (aa_lp2 - h_aa_z3) * aa_G;
+aa_lp3 = aa_v3 + h_aa_z3;
+h_aa_z3 = aa_lp3 + aa_v3;
+
+// Stage 4
+History h_aa_z4(0);
+aa_v4 = (aa_lp3 - h_aa_z4) * aa_G;
+aa_lp4 = aa_v4 + h_aa_z4;
+h_aa_z4 = aa_lp4 + aa_v4;
+
+filtered_input = aa_lp4;
+
+// --- LFO ---
+lfo_phase = h_lfo_phase;
+
+// Select LFO rate based on mode
+lfo_rate = 0.0;
+if (both) {
+    lfo_rate = 9.75;
+} else if (mode2) {
+    lfo_rate = 0.863;
+} else if (mode1) {
+    lfo_rate = 0.513;
+}
+
+lfo_phase += lfo_rate * dt;
+if (lfo_phase >= 1.0) {
+    lfo_phase -= 1.0;
+}
+h_lfo_phase = lfo_phase;
+
+// LFO waveform: triangle for Mode I/II, sine for Mode I+II
+lfo_val = 0.0;
+if (both) {
+    lfo_val = sin(TWOPI * lfo_phase);
+} else {
+    lfo_val = lfo_phase < 0.5 ? (4.0 * lfo_phase - 1.0) : (3.0 - 4.0 * lfo_phase);
+}
+
+// --- Delay time calculation ---
+// lfo_val ranges -1 to 1, map to delay range
+// Convert ms to samples
+
+delay_L_ms = 0.0;
+delay_R_ms = 0.0;
+
+if (both) {
+    // Mode I+II: narrow modulation
+    delay_L_center = (3.22 + 3.56) * 0.5;  // 3.39ms
+    delay_L_depth = (3.56 - 3.22) * 0.5;   // 0.17ms
+    delay_R_center = (3.28 + 3.65) * 0.5;  // 3.465ms
+    delay_R_depth = (3.65 - 3.28) * 0.5;   // 0.185ms
+
+    delay_L_ms = delay_L_center + lfo_val * delay_L_depth;
+    delay_R_ms = delay_R_center + lfo_val * delay_R_depth;
+} else {
+    // Mode I or II: wide modulation
+    delay_L_center = (1.54 + 5.15) * 0.5;  // 3.345ms
+    delay_L_depth = (5.15 - 1.54) * 0.5;   // 1.805ms
+    delay_R_center = (1.51 + 5.40) * 0.5;  // 3.455ms
+    delay_R_depth = (5.40 - 1.51) * 0.5;   // 1.945ms
+
+    delay_L_ms = delay_L_center + lfo_val * delay_L_depth;
+    delay_R_ms = delay_R_center + lfo_val * delay_R_depth;
+}
+
+delay_L_samps = delay_L_ms * sr * 0.001;
+delay_R_samps = delay_R_ms * sr * 0.001;
+
+// --- Write to delay lines ---
+del_L.write(filtered_input);
+del_R.write(filtered_input);
+
+// --- Read from delay lines (Hermite cubic interpolation) ---
+// gen~ codebox Delay.read() uses linear interp by default.
+// Manual 4-point Hermite for BBD quality.
+
+// Left channel
+d_L_int = floor(delay_L_samps);
+d_L_frac = delay_L_samps - d_L_int;
+xm1_L = del_L.read(d_L_int - 1);
+x0_L = del_L.read(d_L_int);
+x1_L = del_L.read(d_L_int + 1);
+x2_L = del_L.read(d_L_int + 2);
+c_L = (x1_L - xm1_L) * 0.5;
+v_L = x0_L - x1_L;
+w_L = c_L + v_L;
+a_L = w_L + v_L + (x2_L - x0_L) * 0.5;
+wet_L = ((a_L * d_L_frac - w_L - a_L) * d_L_frac + c_L) * d_L_frac + x0_L;
+
+// Right channel
+d_R_int = floor(delay_R_samps);
+d_R_frac = delay_R_samps - d_R_int;
+xm1_R = del_R.read(d_R_int - 1);
+x0_R = del_R.read(d_R_int);
+x1_R = del_R.read(d_R_int + 1);
+x2_R = del_R.read(d_R_int + 2);
+c_R = (x1_R - xm1_R) * 0.5;
+v_R = x0_R - x1_R;
+w_R = c_R + v_R;
+a_R = w_R + v_R + (x2_R - x0_R) * 0.5;
+wet_R = ((a_R * d_R_frac - w_R - a_R) * d_R_frac + c_R) * d_R_frac + x0_R;
+
+// --- Stereo processing ---
+// Mode I/II: R phase inverted
+// Mode I+II: mono (no inversion)
+if (!both) {
+    wet_R = -wet_R;
+}
+
+// --- Mix ---
+dry_gain = 0.83;
+
+if (active) {
+    // Wet/Dry 1:1 mix
+    out1 = input * dry_gain + wet_L;
+    out2 = input * dry_gain + wet_R;
+} else {
+    // Bypass: mono to both channels
+    out1 = input;
+    out2 = input;
+}
+</codebox>
+</GenericCodebox>
